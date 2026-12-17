@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Time saved to budget saved</title>
+<style>
+:root{--bg:#fafaf9;--fg:#1c1917;--mut:#57534e;--line:#d6d3d1;--card:#fff;--acc:#1d4ed8;--bad:#b91c1c}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+main{max-width:960px;margin:0 auto;padding:16px}
+h1{font-size:1.5rem;margin:.5rem 0}
+h2{font-size:1.1rem;margin:0 0 .5rem}
+p{margin:.25rem 0 .75rem}
+.mut{color:var(--mut);font-size:.9rem}
+fieldset,.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;margin:0 0 16px;min-width:0}
+legend{font-weight:600;padding:0 4px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+label{display:block;font-size:.9rem;font-weight:500;margin-bottom:2px}
+input[type=number],input[type=date]{width:100%;padding:8px;border:1px solid var(--line);border-radius:6px;font:inherit;background:#fff;color:var(--fg)}
+input:disabled{background:#f5f5f4;color:var(--mut)}
+input[aria-invalid=true]{border-color:var(--bad)}
+.err{color:var(--bad);font-size:.85rem;min-height:0}
+.line{border-top:1px solid var(--line);padding-top:12px;margin-top:12px}
+.line:first-of-type{border-top:0;margin-top:0;padding-top:0}
+.chk{display:flex;gap:8px;align-items:center;font-weight:600;margin-bottom:8px}
+.chk input{width:20px;height:20px;accent-color:var(--acc)}
+.out{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;margin-bottom:16px}
+.big{font-size:1.6rem;font-weight:700;margin:0}
+#verdict{border-left:4px solid var(--acc);background:var(--card);padding:12px;margin-bottom:16px;font-weight:600}
+button{font:inherit;background:var(--acc);color:#fff;border:0;border-radius:6px;padding:10px 16px;cursor:pointer}
+button:hover{background:#1e40af}
+:focus-visible{outline:3px solid #f59e0b;outline-offset:2px}
+ul{margin:.25rem 0;padding-left:1.2rem}
+footer{margin:24px 0 8px;font-size:.85rem;color:var(--mut)}
+</style>
+</head>
+<body>
+<main>
+<h1>Time saved vs. budget saved</h1>
+<p class="mut">AI for frontline operations frees manager time. Time saved does not change a budget by itself. Per Gartner, as quoted by Sean Behr: 77% of board members expect AI to deliver productivity and cost savings, but only 3% of organizations exceed cost-saving goals through productivity gains.</p>
+
+<fieldset>
+<legend>1. Manager time</legend>
+<div class="grid">
+<div><label for="locations">Locations</label><input type="number" id="locations" min="0" step="1" value="10" inputmode="decimal"><div class="err" id="locations-e"></div></div>
+<div><label for="managers">Managers per location</label><input type="number" id="managers" min="0" step="1" value="2" inputmode="decimal"><div class="err" id="managers-e"></div></div>
+<div><label for="hours">Hours per week per manager on screening + shift coverage</label><input type="number" id="hours" min="0" step="0.5" value="5" inputmode="decimal"><div class="err" id="hours-e"></div></div>
+<div><label for="removed">Share of that time AI removes (%)</label><input type="number" id="removed" min="0" max="100" step="1" value="50" inputmode="decimal"><div class="err" id="removed-e"></div></div>
+<div><label for="rate">Manager loaded hourly cost (USD/hour)</label><input type="number" id="rate" min="0" step="0.5" value="35" inputmode="decimal"><div class="err" id="rate-e"></div></div>
+</div>
+</fieldset>
+
+<fieldset>
+<legend>2. Budget lines that can actually go down</legend>
+<p class="mut">Check a line only if you will really cut it. Name the date.</p>
+<div id="lines"></div>
+</fieldset>
+
+<div class="out">
+<section class="card" aria-labelledby="t-h">
+<h2 id="t-h">Time freed</h2>
+<p class="big"><span id="o-hours">0</span> hours/month</p>
+<p class="big"><span id="o-tval">$0</span> /month</p>
+<p class="mut">Not budget: this only becomes money if someone stops paying for something.</p>
+</section>
+<section class="card" aria-labelledby="b-h">
+<h2 id="b-h">Budget impact</h2>
+<p class="big"><span id="o-bm">$0</span> /month</p>
+<p class="big"><span id="o-by">$0</span> /year</p>
+<p class="mut">Only checked lines times their expected reduction.</p>
+</section>
+</div>
+
+<div id="verdict" role="status" aria-live="polite"></div>
+
+<section class="card" aria-labelledby="q-h">
+<h2 id="q-h">The 3-question test for every AI line</h2>
+<ol><li>Which cost line goes down?</li><li>By how much?</li><li>By when?</li></ol>
+<ul id="summary-lines"></ul>
+</section>
+
+<button type="button" id="copy">Copy summary</button>
+<span class="mut" id="copied"></span>
+
+<footer>Built by Daniel Ciafro, inspired by a post by Sean Behr. Runs fully in your browser; nothing is sent anywhere.</footer>
+</main>
+
+<script>
+"use strict";
+var LINES = [
+  {id:"ot", name:"Overtime spend", unit:"USD/month", base:20000, pct:10},
+  {id:"ag", name:"Temp agency / staffing fees", unit:"USD/month", base:15000, pct:15},
+  {id:"un", name:"Cost of unfilled shifts (lost sales or penalty)", unit:"USD/month", base:12000, pct:20},
+  {id:"to", name:"Turnover cost", unit:"", base:120, base2:1500, pct:10},
+  {id:"ad", name:"Job board / recruiting ad spend", unit:"USD/month", base:5000, pct:20}
+];
+
+function compute(p) {
+  var hoursMonth = p.locations * p.managers * p.hours * (p.removed / 100) * 52 / 12;
+  var timeValue = hoursMonth * p.rate;
+  var perLine = [], total = 0;
+  p.lines.forEach(function (l) {
+    var saving = l.checked ? l.monthly * (l.pct / 100) : 0;
+    perLine.push(saving);
+    total += saving;
+  });
+  return {hoursMonth: hoursMonth, timeValue: timeValue, perLine: perLine, budgetMonth: total, budgetYear: total * 12};
+}
+
+var usd = new Intl.NumberFormat("en-US", {style: "currency", currency: "USD", maximumFractionDigits: 0});
+var num = new Intl.NumberFormat("en-US", {maximumFractionDigits: 1});
+function $(id) { return document.getElementById(id); }
+
+function mkInput(id, label, val, step, max) {
+  var d = document.createElement("div");
+  var l = document.createElement("label"); l.htmlFor = id; l.textContent = label;
+  var i = document.createElement("input");
+  i.type = "number"; i.id = id; i.min = "0"; i.step = step; i.value = String(val); i.inputMode = "decimal";
+  if (max) i.max = String(max);
+  var e = document.createElement("div"); e.className = "err"; e.id = id + "-e";
+  d.appendChild(l); d.appendChild(i); d.appendChild(e);
+  return d;
+}
+
+function buildLines() {
+  var host = $("lines");
+  LINES.forEach(function (L) {
+    var w = document.createElement("div"); w.className = "line";
+    var c = document.createElement("label"); c.className = "chk"; c.htmlFor = L.id + "-chk";
+    var cb = document.createElement("input"); cb.type = "checkbox"; cb.id = L.id + "-chk";
+    var t = document.createElement("span"); t.textContent = L.name + ": this line will really be cut";
+    c.appendChild(cb); c.appendChild(t); w.appendChild(c);
+    var g = document.createElement("div"); g.className = "grid";
+    if (L.id === "to") {
+      g.appendChild(mkInput(L.id + "-b", "Hires per year", L.base, "1"));
+      g.appendChild(mkInput(L.id + "-b2", "Cost per hire (USD)", L.base2, "50"));
+    } else {
+      g.appendChild(mkInput(L.id + "-b", L.name + " (" + L.unit + ")", L.base, "100"));
+    }
+    g.appendChild(mkInput(L.id + "-p", "Expected reduction (%)", L.pct, "1", 100));
+    var d = document.createElement("div");
+    var dl = document.createElement("label"); dl.htmlFor = L.id + "-d"; dl.textContent = "By when";
+    var di = document.createElement("input"); di.type = "date"; di.id = L.id + "-d"; di.disabled = true;
+    d.appendChild(dl); d.appendChild(di); g.appendChild(d);
+    w.appendChild(g);
+    host.appendChild(w);
+  });
+}
+
+function readNum(id, max) {
+  var el = $(id), err = $(id + "-e");
+  var raw = el.value.trim(), v = Number(raw), msg = "";
+  if (raw === "" || !isFinite(v)) { msg = "Enter a number."; v = 0; }
+  else if (v < 0) { msg = "Must be 0 or more."; v = 0; }
+  else if (max !== undefined && v > max) { msg = "Must be between 0 and " + max + "."; v = max; }
+  err.textContent = msg;
+  if (msg) el.setAttribute("aria-invalid", "true"); else el.removeAttribute("aria-invalid");
+  return v;
+}
+
+var state = null;
+
+function update() {
+  var p = {
+    locations: readNum("locations"), managers: readNum("managers"), hours: readNum("hours"),
+    removed: readNum("removed", 100), rate: readNum("rate"), lines: []
+  };
+  LINES.forEach(function (L) {
+    var checked = $(L.id + "-chk").checked;
+    $(L.id + "-d").disabled = !checked;
+    var monthly = L.id === "to" ? readNum(L.id + "-b") * readNum(L.id + "-b2") / 12 : readNum(L.id + "-b");
+    p.lines.push({checked: checked, monthly: monthly, pct: readNum(L.id + "-p", 100)});
+  });
+  var r = compute(p);
+  $("o-hours").textContent = num.format(r.hoursMonth);
+  $("o-tval").textContent = usd.format(r.timeValue);
+  $("o-bm").textContent = usd.format(r.budgetMonth);
+  $("o-by").textContent = usd.format(r.budgetYear);
+
+  var names = [], ul = $("summary-lines"), rows = [];
+  while (ul.firstChild) ul.removeChild(ul.firstChild);
+  LINES.forEach(function (L, i) {
+    if (!p.lines[i].checked) return;
+    names.push(L.name);
+    var when = $(L.id + "-d").value || "date not set";
+    var text = L.name + ": down " + p.lines[i].pct + "% = " + usd.format(r.perLine[i]) + "/month, by " + when;
+    rows.push(text);
+    var li = document.createElement("li"); li.textContent = text; ul.appendChild(li);
+  });
+  if (!names.length) {
+    var li0 = document.createElement("li"); li0.textContent = "No line checked yet."; ul.appendChild(li0);
+  }
+  $("verdict").textContent = r.budgetMonth === 0
+    ? "This is time saved, not a budget cut. Name the line that goes down."
+    : "Budget lines that go down: " + names.join(", ") + ".";
+  state = {p: p, r: r, rows: rows};
+}
+
+function summaryText() {
+  var r = state.r;
+  var out = [
+    "Time saved -> budget saved",
+    "Time freed: " + num.format(r.hoursMonth) + " hours/month (" + usd.format(r.timeValue) + "/month). Not budget: only becomes money if someone stops paying for something.",
+    "Budget impact: " + usd.format(r.budgetMonth) + "/month, " + usd.format(r.budgetYear) + "/year",
+    $("verdict").textContent
+  ];
+  if (state.rows.length) { out.push("Which line, by how much, by when:"); state.rows.forEach(function (x) { out.push("- " + x); }); }
+  return out.join("\n");
+}
+
+function copy() {
+  var text = summaryText(), note = $("copied");
+  function done(ok) { note.textContent = ok ? " Copied." : " Copy failed. Select the text manually."; }
+  function fallback() {
+    var ta = document.createElement("textarea");
+    ta.value = text; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta); ta.select();
+    var ok = false;
+    try { ok = document.execCommand("copy"); } catch (e) {}
+    document.body.removeChild(ta); done(ok);
+  }
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(text).then(function () { done(true); }, fallback);
+  } else fallback();
+}
+
+buildLines();
+document.addEventListener("input", update);
+document.addEventListener("change", update);
+$("copy").addEventListener("click", function () { update(); copy(); });
+update();
+</script>
+</body>
+</html>
